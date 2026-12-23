@@ -20,15 +20,12 @@ object ProjectLibrary {
     private const val PREFS = "sfx_project_library"
     private const val KEY = "projects"
 
-    /** Normal project list; the reserved recovery checkpoint is hidden. */
     fun load(context: Context): List<SavedProject> =
         loadAll(context).filterNot { it.id == ProjectRecoveryManager.RECOVERY_ID }
 
-    /** Read only the reserved crash-recovery checkpoint. */
     fun loadRecoveryCheckpoint(context: Context): SavedProject? =
         loadAll(context).firstOrNull { it.id == ProjectRecoveryManager.RECOVERY_ID }
 
-    /** Internal complete list including the recovery checkpoint. */
     private fun loadAll(context: Context): List<SavedProject> {
         return try {
             val array = JSONArray(
@@ -86,6 +83,18 @@ object ProjectLibrary {
         )
         upsert(context, copy)
         return copy
+    }
+
+    /** Export a single project as a portable .sfxproj JSON string */
+    fun exportToJsonString(saved: SavedProject): String = encode(saved).toString(2)
+
+    /** Import a single project from a .sfxproj JSON string */
+    fun importFromJsonString(raw: String): SavedProject {
+        val decoded = decode(JSONObject(raw))
+        return decoded.copy(
+            id = java.util.UUID.randomUUID().toString(),
+            savedAt = System.currentTimeMillis()
+        )
     }
 
     private fun uniqueCopyName(original: String, existingNames: List<String>): String {
@@ -146,6 +155,18 @@ object ProjectLibrary {
                     .put("priority", event.priority)
                     .put("duckingEnabled", event.duckingEnabled)
                     .put("muted", event.muted)
+                    .put("solo", event.solo)
+                    .put("fadeCurve", event.fadeCurve)
+                    .put("pitch", event.pitch.toDouble())
+                    .put("reverse", event.reverse)
+                    .put("trimStartMs", event.trimStartMs)
+                    .put("eqLowDb", event.eqLowDb.toDouble())
+                    .put("eqMidDb", event.eqMidDb.toDouble())
+                    .put("eqHighDb", event.eqHighDb.toDouble())
+                    .put("hpfEnabled", event.hpfEnabled)
+                    .put("lpfEnabled", event.lpfEnabled)
+                    .put("compressorEnabled", event.compressorEnabled)
+                    .put("stereoWidth", event.stereoWidth.toDouble())
             )
         }
 
@@ -163,9 +184,15 @@ object ProjectLibrary {
                     .put("fps", saved.project.fps)
                     .put("preserveOriginalAudio", saved.project.preserveOriginalAudio)
                     .put("masterVolume", saved.project.masterVolume.toDouble())
+                    .put("originalAudioVolume", saved.project.originalAudioVolume.toDouble())
                     .put("musicDucking", saved.project.musicDucking)
+                    .put("voiceAwareDucking", saved.project.voiceAwareDucking)
                     .put("preventClipping", saved.project.preventClipping)
+                    .put("normalizeLufs", saved.project.normalizeLufs)
+                    .put("targetLufs", saved.project.targetLufs.toDouble())
                     .put("masterFadeOutMs", saved.project.masterFadeOutMs)
+                    .put("monoCheck", saved.project.monoCheck)
+                    .put("exportQuality", saved.project.exportQuality)
             )
             .put("assets", assetsJson)
             .put("events", eventsJson)
@@ -186,9 +213,7 @@ object ProjectLibrary {
                 searchPhrase = asset.optString("searchPhrase", ""),
                 sourceName = asset.optString("sourceName", ""),
                 sourceUrl = asset.optString("sourceUrl", ""),
-                uri = asset.optString("uri")
-                    .takeIf { it.isNotBlank() }
-                    ?.let(Uri::parse),
+                uri = asset.optString("uri").takeIf { it.isNotBlank() }?.let(Uri::parse),
                 libraryAssetId = asset.optionalNullableString("libraryAssetId"),
                 libraryCategoryId = asset.optionalNullableString("libraryCategoryId")
             )
@@ -212,7 +237,19 @@ object ProjectLibrary {
                 reason = event.optString("reason", ""),
                 priority = event.optString("priority", "medium"),
                 duckingEnabled = event.optBoolean("duckingEnabled", false),
-                muted = event.optBoolean("muted", false)
+                muted = event.optBoolean("muted", false),
+                solo = event.optBoolean("solo", false),
+                fadeCurve = event.optString("fadeCurve", "linear"),
+                pitch = event.optDouble("pitch", 1.0).toFloat(),
+                reverse = event.optBoolean("reverse", false),
+                trimStartMs = event.optLong("trimStartMs", 0L),
+                eqLowDb = event.optDouble("eqLowDb", 0.0).toFloat(),
+                eqMidDb = event.optDouble("eqMidDb", 0.0).toFloat(),
+                eqHighDb = event.optDouble("eqHighDb", 0.0).toFloat(),
+                hpfEnabled = event.optBoolean("hpfEnabled", false),
+                lpfEnabled = event.optBoolean("lpfEnabled", false),
+                compressorEnabled = event.optBoolean("compressorEnabled", false),
+                stereoWidth = event.optDouble("stereoWidth", 1.0).toFloat()
             )
         }
 
@@ -230,9 +267,15 @@ object ProjectLibrary {
                 assets = assets,
                 events = events,
                 masterVolume = projectJson.optDouble("masterVolume", 1.0).toFloat(),
+                originalAudioVolume = projectJson.optDouble("originalAudioVolume", 1.0).toFloat(),
                 musicDucking = projectJson.optBoolean("musicDucking", true),
+                voiceAwareDucking = projectJson.optBoolean("voiceAwareDucking", true),
                 preventClipping = projectJson.optBoolean("preventClipping", true),
-                masterFadeOutMs = projectJson.optLong("masterFadeOutMs", 0L)
+                normalizeLufs = projectJson.optBoolean("normalizeLufs", true),
+                targetLufs = projectJson.optDouble("targetLufs", -14.0).toFloat(),
+                masterFadeOutMs = projectJson.optLong("masterFadeOutMs", 0L),
+                monoCheck = projectJson.optBoolean("monoCheck", false),
+                exportQuality = projectJson.optString("exportQuality", "reels")
             ),
             assets = assets,
             events = events
@@ -241,8 +284,6 @@ object ProjectLibrary {
 
     private fun JSONObject.optionalNullableString(key: String): String? {
         if (!has(key) || isNull(key)) return null
-        return optString(key)
-            .trim()
-            .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        return optString(key).trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
     }
 }

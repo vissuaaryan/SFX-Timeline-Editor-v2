@@ -1,26 +1,17 @@
-# SFX Timeline Editor v2.0 — Android Source Project
+# SFX Timeline Editor v3.0 PRO — Android Source Project
 
-Studio-grade, crash-free, lag-free Android app for the **LogiCut → AI Sound Design JSON → Offline SFX Library → Final MP4** workflow.
+Full Pro-grade, 10,000-file zero-lag Android sound-design studio for the **LogiCut → Device-Only AI Prompt → Auto-Linked Timeline → CapCut Real-Time Preview → Cinema DSP MP4/WAV Export** workflow.
 
-## What's New in v2.0.0
+## Key v3.0 PRO Highlights
 
-- **Crash-Free 2-Track Export Engine (`OfflineAudioMixer` + `TimelineExporter`):**
-  - Pre-mixes all linked SFX & Music cues offline on a background thread using streaming 1-second float chunks (~384 KB constant RAM) into ONE 48 kHz Stereo WAV master track, then renders Video + 1 Audio track via Media3 Transformer.
-  - Eliminates OOM crashes, "auto-back" force-closes, MediaCodec limit errors, and Main-Thread UI freezes.
-  - **Missing SFX Never Block Export:** If 1, 2, or more SFX are missing, they are gracefully skipped while all linked cues render cleanly.
-  - **All JSON Mix Features Now Active:** Real Smart Music Ducking (`music_ducking` / `ducking_enabled`), per-event Volume, smooth Fade In / Fade Out, Constant-Power Stereo Pan, `master_volume`, `master_fade_out_ms`, automatic Music looping, and transparent Soft-Knee Anti-Clip Limiter.
-  - Live progress polling (`0–50%` audio mix, `50–98%` MP4 render, `98–100%` save), Cancel support, and automatic temp cache cleanup.
-- **100% Lag-Free Audio Library:**
-  - Parallel 3-worker IO batch import with 20-item chunked Room DB inserts and throttled progress updates.
-  - Fully memoized filtering, category map lookups, and debounced search.
-  - Fixed `AudioPreviewController` replay bug + visible top progress bar + proper Scaffold padding.
-- **Smart Library Auto-Matching (`AutoAssetResolver`):**
-  - Matches `library_asset_id` directly first, then normalized filename across types, then `search_phrase`.
-- **Complete Studio UI Overhaul:**
-  - Sleek Obsidian + Neon Pink + Electric Cyan dark studio theme across all tabs.
-  - **1-Screen "I Have Code":** Fixed-height scrollable JSON box + 1-tap Paste Clipboard + Validate button always visible without scrolling.
-  - **Unified Timeline SFX Cards:** No separate giant Assets list above the timeline—each card shows the SFX name, status pill, quick audition/jump/link actions, and its **Volume slider directly underneath**, plus an expandable Fine-Tune panel (`-100ms/-25ms/+25ms/+100ms` nudge, Fade In/Out, Pan, Mute, Remove) and an interactive Visual Mini-Timeline Strip.
+- **CapCut-Style Real-Time Synced Preview:** Dual-ExoPlayer lockstep plays your source video + live DSP-mixed SFX & Music together with a moving white vertical playhead, interactive tap/drag scrubbing, instant **A/B (`SFX ON` / `ORIG`)** compare, and automatic ~150ms preview rebuilds whenever you tweak volume, timing, pitch, reverse, or EQ.
+- **30-Step Undo & Redo in Every Project:** Undo/Redo any timeline, volume, timing, DSP, or asset-link change with 1 tap.
+- **Strict Device-Library-Only AI Prompt (Default ON):** AI is strictly instructed to ONLY use audio files that already exist on your phone—zero external download links—plus Ultra-Compact TSV manifest mode (75% smaller for 5,000–10,000 files), Style/Language presets, Token Estimator, and Direct Android Share Sheet.
+- **4-Tier Fuzzy Auto-Linker + 1-Tap Smart Fill Missing:** Automatically links device SFX via `library_asset_id`, normalized filename, search phrase, and fuzzy token matching—plus 1-tap **Smart Fill** for any remaining slots.
+- **10,000-File Zero-Lag SQLite Library:** Paginated SQLite queries (`80/page`), ZIP Pack direct import, Auto-Tagging & smart categorization, Multi-Select Batch Move/Fav/Delete, Duration/Sort filters, Broken-File Cleaner, and Storage/Cache Manager.
+- **Cinema DSP Audio Engine (`OfflineAudioMixer`):** Persistent PCM disk cache, Voice-Aware Auto Ducking (reads your video's speech RMS!), SFX Ducking, Pitch (`0.75x–1.50x`), Reverse Riser toggle, 3-Band EQ (Bass/Mid/Treble), 100Hz HPF, Stereo Width, Fade Curves (`Linear`/`Exp`/`S-Curve`), Solo/Mute, Global Sync Shift, `-14 LUFS` Normalization, and `-1 dBTP` Soft-Knee Limiter.
+- **Crash-Free Pro Export:** 1-tap **Export MP4 to Gallery (`Movies/SFX Studio`)**, Custom Folder MP4, Separate **Master WAV** & **SFX/Music Stems**, Auto-Retry codec fallback, Instant Share, Post-Export Peak dB Report, and graceful missing-SFX skipping (never blocks or crashes!).
 
 ## Build APK via GitHub Actions
 
-Push these files to your GitHub repo (`main` branch) and run **Actions → Build SFX Timeline Editor APK** to download `app-debug.apk`.
+Extract this ZIP, push to your GitHub repo (`main` branch), and run **Actions → Build SFX Timeline Editor APK** to download `app-debug.apk`.

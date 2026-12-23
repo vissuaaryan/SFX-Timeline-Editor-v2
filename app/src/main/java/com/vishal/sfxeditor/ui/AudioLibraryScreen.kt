@@ -1,9 +1,12 @@
 package com.vishal.sfxeditor.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,14 +21,31 @@ import androidx.compose.ui.unit.sp
 import com.vishal.sfxeditor.data.AudioAssetEntity
 import com.vishal.sfxeditor.data.AudioCategoryEntity
 import com.vishal.sfxeditor.data.AudioType
-import kotlinx.coroutines.delay
+import com.vishal.sfxeditor.data.StorageStats
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioLibraryScreen(
     assets: List<AudioAssetEntity>,
-    categories: List<AudioCategoryEntity>,
+    filteredTotalCount: Int,
+    totalSfxCount: Int,
+    totalMusicCount: Int,
+    typeCategories: List<AudioCategoryEntity>,
+    selectedType: AudioType,
+    onSelectType: (AudioType) -> Unit,
+    search: String,
+    onSearchChange: (String) -> Unit,
+    favoritesOnly: Boolean,
+    onToggleFavorites: () -> Unit,
+    durationFilter: String,
+    onDurationFilterChange: (String) -> Unit,
+    sortBy: String,
+    onSortByChange: (String) -> Unit,
+    selectedCategoryId: String?,
+    onSelectCategory: (String?) -> Unit,
+    hasMorePages: Boolean,
+    onLoadMore: () -> Unit,
     playingAssetId: String?,
     isPlaying: Boolean,
     isImporting: Boolean,
@@ -33,8 +53,13 @@ fun AudioLibraryScreen(
     importStatus: String,
     isBackingUp: Boolean,
     isRestoring: Boolean,
+    storageStats: StorageStats?,
+    onRefreshStorageStats: () -> Unit,
+    onClearCache: () -> Unit,
+    onCleanBroken: () -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
+    onImportZipPack: (AudioType, String?) -> Unit,
     onImport: (AudioType, String?) -> Unit,
     onPlay: (AudioAssetEntity) -> Unit,
     onPause: () -> Unit,
@@ -42,31 +67,19 @@ fun AudioLibraryScreen(
     onRenameAsset: (AudioAssetEntity, String) -> Unit,
     onDeleteAsset: (AudioAssetEntity) -> Unit,
     onMoveAsset: (AudioAssetEntity, String?) -> Unit,
+    onBatchDelete: (List<AudioAssetEntity>) -> Unit,
+    onBatchMove: (List<String>, String?) -> Unit,
+    onBatchFavorite: (List<String>, Boolean) -> Unit,
     onAddCategory: (String, String, String?) -> Unit,
     onRenameCategory: (AudioCategoryEntity, String) -> Unit,
     onDeleteCategory: (AudioCategoryEntity) -> Unit,
     selectionMode: Boolean = false,
-    initialCategoryId: String? = null,
     onCancelSelection: () -> Unit = {},
     onSelectAsset: (AudioAssetEntity) -> Unit = {}
 ) {
-    var selectedType by remember { mutableStateOf(AudioType.SFX) }
-    var search by remember { mutableStateOf("") }
-    var debouncedSearch by remember { mutableStateOf("") }
-    var favoritesOnly by remember { mutableStateOf(false) }
-    var selectedCategoryId by remember(initialCategoryId) {
-        mutableStateOf(initialCategoryId)
-    }
-
-    LaunchedEffect(search) {
-        delay(150L)
-        debouncedSearch = search.trim()
-    }
-
     var categoryMenuExpanded by remember { mutableStateOf(false) }
-    var actionMenuExpanded by remember { mutableStateOf(false) }
+    var toolsMenuExpanded by remember { mutableStateOf(false) }
     var parentMenuExpanded by remember { mutableStateOf(false) }
-
     var dialogMode by remember { mutableStateOf<String?>(null) }
     var categoryName by remember { mutableStateOf("") }
     var parentCategoryId by remember { mutableStateOf<String?>(null) }
@@ -76,63 +89,19 @@ fun AudioLibraryScreen(
     var assetName by remember { mutableStateOf("") }
     var moveCategoryId by remember { mutableStateOf<String?>(null) }
 
-    // Memoized lookups so LazyColumn scrolling & typing stay 60fps lag-free even with 1000+ SFX
-    val typeCategories = remember(categories, selectedType) {
-        categories
-            .filter { it.assetType == selectedType.name }
-            .sortedWith(
-                compareBy<AudioCategoryEntity> { it.parentId != null }
-                    .thenBy { it.sortOrder }
-                    .thenBy { it.name.lowercase() }
-            )
-    }
+    // Multi-Select Batch Mode
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val categoryById = remember(typeCategories) {
-        typeCategories.associateBy { it.id }
-    }
-
+    val categoryById = remember(typeCategories) { typeCategories.associateBy { it.id } }
     val selectedCategory = remember(selectedCategoryId, categoryById) {
         selectedCategoryId?.let(categoryById::get)
-    }
-
-    val visibleCategoryIds = remember(selectedCategoryId, typeCategories) {
-        if (selectedCategoryId == null) {
-            emptySet()
-        } else {
-            val found = linkedSetOf(selectedCategoryId!!)
-            var changed = true
-            while (changed) {
-                changed = false
-                typeCategories.forEach { category ->
-                    if (category.parentId in found && found.add(category.id)) {
-                        changed = true
-                    }
-                }
-            }
-            found
-        }
-    }
-
-    val filteredAssets = remember(
-        assets,
-        selectedType,
-        selectedCategoryId,
-        visibleCategoryIds,
-        debouncedSearch,
-        favoritesOnly
-    ) {
-        assets.filter { asset ->
-            asset.assetType == selectedType.name &&
-                (selectedCategoryId == null || asset.categoryId in visibleCategoryIds) &&
-                (debouncedSearch.isEmpty() || asset.fileName.contains(debouncedSearch, ignoreCase = true)) &&
-                (!favoritesOnly || asset.isFavorite)
-        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Header Row
@@ -143,8 +112,8 @@ fun AudioLibraryScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    if (selectionMode) "Pick Replacement Audio" else "Audio Library",
-                    fontSize = 20.sp,
+                    if (selectionMode) "Pick Audio from Library" else "Audio Library",
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
                     color = StudioColors.TextPrimary
                 )
@@ -162,32 +131,146 @@ fun AudioLibraryScreen(
                     Text("Cancel", color = StudioColors.NeonPinkSoft)
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = onBackup,
-                        enabled = !isBackingUp && !isRestoring && !isImporting
+                        onClick = {
+                            multiSelectMode = !multiSelectMode
+                            selectedIds = emptySet()
+                        }
                     ) {
                         Icon(
-                            Icons.Default.CloudUpload,
-                            contentDescription = "Backup Library",
-                            tint = StudioColors.ElectricCyan
+                            if (multiSelectMode) Icons.Default.Close else Icons.Default.Checklist,
+                            contentDescription = "Batch Select",
+                            tint = if (multiSelectMode) StudioColors.NeonPink else StudioColors.TextSecondary
                         )
                     }
-                    IconButton(
-                        onClick = onRestore,
-                        enabled = !isBackingUp && !isRestoring && !isImporting
-                    ) {
-                        Icon(
-                            Icons.Default.CloudDownload,
-                            contentDescription = "Restore Library",
-                            tint = StudioColors.Lavender
-                        )
+                    Box {
+                        IconButton(onClick = { toolsMenuExpanded = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Tools", tint = StudioColors.ElectricCyan)
+                        }
+                        DropdownMenu(
+                            expanded = toolsMenuExpanded,
+                            onDismissRequest = { toolsMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Import ZIP Pack") },
+                                leadingIcon = { Icon(Icons.Default.FolderZip, contentDescription = null) },
+                                onClick = {
+                                    toolsMenuExpanded = false
+                                    onImportZipPack(selectedType, selectedCategoryId)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add Folder") },
+                                leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
+                                onClick = {
+                                    categoryName = ""
+                                    parentCategoryId = null
+                                    dialogMode = "add"
+                                    toolsMenuExpanded = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add Subfolder") },
+                                enabled = selectedCategoryId != null,
+                                onClick = {
+                                    categoryName = ""
+                                    parentCategoryId = selectedCategoryId
+                                    dialogMode = "add"
+                                    toolsMenuExpanded = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Rename Folder") },
+                                enabled = selectedCategory != null,
+                                onClick = {
+                                    categoryName = selectedCategory?.name.orEmpty()
+                                    dialogMode = "rename"
+                                    toolsMenuExpanded = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Folder") },
+                                enabled = selectedCategory != null,
+                                onClick = {
+                                    dialogMode = "delete"
+                                    toolsMenuExpanded = false
+                                }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Backup Library (ZIP)") },
+                                enabled = !isBackingUp && !isRestoring && !isImporting,
+                                onClick = {
+                                    toolsMenuExpanded = false
+                                    onBackup()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Restore Library (ZIP)") },
+                                enabled = !isBackingUp && !isRestoring && !isImporting,
+                                onClick = {
+                                    toolsMenuExpanded = false
+                                    onRestore()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Clean Broken Files") },
+                                onClick = {
+                                    toolsMenuExpanded = false
+                                    onCleanBroken()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Storage & Cache Manager") },
+                                onClick = {
+                                    toolsMenuExpanded = false
+                                    onRefreshStorageStats()
+                                    dialogMode = "storage"
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Visible Top Progress Bar during Import / Backup / Restore
+        // Batch Selection Action Bar
+        if (multiSelectMode && selectedIds.isNotEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = StudioColors.CardHighlight),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, StudioColors.NeonPink.copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("${selectedIds.size} selected", color = StudioColors.NeonPinkSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        onBatchFavorite(selectedIds.toList(), true)
+                        selectedIds = emptySet()
+                        multiSelectMode = false
+                    }) { Text("Fav", fontSize = 11.sp) }
+                    TextButton(onClick = {
+                        moveCategoryId = null
+                        dialogMode = "batchMove"
+                    }) { Text("Move", fontSize = 11.sp) }
+                    TextButton(onClick = {
+                        val targets = assets.filter { it.id in selectedIds }
+                        onBatchDelete(targets)
+                        selectedIds = emptySet()
+                        multiSelectMode = false
+                    }) { Text("Delete", fontSize = 11.sp, color = StudioColors.DangerRed) }
+                }
+            }
+        }
+
+        // Top Progress Banner
         if (isImporting || isBackingUp || isRestoring) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = StudioColors.CardHighlight),
@@ -199,93 +282,70 @@ fun AudioLibraryScreen(
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (isImporting) {
-                        LinearProgressIndicator(
-                            progress = { importProgress },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = StudioColors.NeonPink
-                        )
+                    if (isImporting && importProgress > 0f) {
+                        LinearProgressIndicator(progress = { importProgress }, modifier = Modifier.fillMaxWidth(), color = StudioColors.NeonPink)
                     } else {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = StudioColors.ElectricCyan
-                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = StudioColors.ElectricCyan)
                     }
-                    Text(
-                        importStatus,
-                        fontSize = 11.sp,
-                        color = StudioColors.TextPrimary
-                    )
+                    Text(importStatus, fontSize = 11.sp, color = StudioColors.TextPrimary)
                 }
             }
         }
 
-        // SFX / Music Switcher + Import Button side-by-side
+        // SFX / Music Switcher + Import + ZIP buttons
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
                 SegmentedButton(
                     selected = selectedType == AudioType.SFX,
-                    onClick = {
-                        selectedType = AudioType.SFX
-                        selectedCategoryId = null
-                        favoritesOnly = false
-                    },
+                    onClick = { onSelectType(AudioType.SFX) },
                     shape = SegmentedButtonDefaults.itemShape(0, 2)
-                ) {
-                    Text("SFX", fontSize = 12.sp)
-                }
+                ) { Text("SFX ($totalSfxCount)", fontSize = 11.sp, maxLines = 1) }
+
                 SegmentedButton(
                     selected = selectedType == AudioType.MUSIC,
-                    onClick = {
-                        selectedType = AudioType.MUSIC
-                        selectedCategoryId = null
-                        favoritesOnly = false
-                    },
+                    onClick = { onSelectType(AudioType.MUSIC) },
                     shape = SegmentedButtonDefaults.itemShape(1, 2)
-                ) {
-                    Text("Music", fontSize = 12.sp)
-                }
+                ) { Text("Music ($totalMusicCount)", fontSize = 11.sp, maxLines = 1) }
             }
 
             Button(
                 onClick = { onImport(selectedType, selectedCategoryId) },
                 enabled = !isImporting,
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Import", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("Add", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
 
-        // Search + Category + Favorites compact controls
-        OutlinedTextField(
-            value = search,
-            onValueChange = { search = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            placeholder = { Text("Search ${filteredAssets.size} files...", fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            trailingIcon = {
-                if (search.isNotEmpty()) {
-                    IconButton(onClick = { search = "" }) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        )
-
+        // Search + Folder Dropdown
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            OutlinedTextField(
+                value = search,
+                onValueChange = onSearchChange,
+                modifier = Modifier.weight(1.3f),
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                placeholder = { Text("Search ($filteredTotalCount)...", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                trailingIcon = {
+                    if (search.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            )
+
             ExposedDropdownMenuBox(
                 expanded = categoryMenuExpanded,
                 onExpandedChange = { categoryMenuExpanded = !categoryMenuExpanded },
@@ -298,9 +358,7 @@ fun AudioLibraryScreen(
                     singleLine = true,
                     textStyle = LocalTextStyle.current.copy(fontSize = 12.sp),
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryMenuExpanded) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .menuAnchor(),
+                    modifier = Modifier.fillMaxWidth().menuAnchor(),
                     shape = RoundedCornerShape(10.dp)
                 )
                 ExposedDropdownMenu(
@@ -309,89 +367,56 @@ fun AudioLibraryScreen(
                 ) {
                     DropdownMenuItem(
                         text = { Text("All Folders") },
-                        onClick = {
-                            selectedCategoryId = null
-                            categoryMenuExpanded = false
-                        }
+                        onClick = { onSelectCategory(null); categoryMenuExpanded = false }
                     )
-                    typeCategories.forEach { category ->
+                    typeCategories.forEach { cat ->
                         DropdownMenuItem(
-                            text = { Text(categoryLabel(category, categoryById)) },
-                            onClick = {
-                                selectedCategoryId = category.id
-                                categoryMenuExpanded = false
-                            }
+                            text = { Text(categoryLabel(cat, categoryById)) },
+                            onClick = { onSelectCategory(cat.id); categoryMenuExpanded = false }
                         )
                     }
                 }
             }
+        }
 
+        // Horizontal Filter Chips: Favorites, Duration (<1s, 1-3s, >3s), Sort
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             FilterChip(
                 selected = favoritesOnly,
-                onClick = { favoritesOnly = !favoritesOnly },
-                label = { Icon(Icons.Default.Favorite, contentDescription = "Favorites", modifier = Modifier.size(16.dp)) }
+                onClick = onToggleFavorites,
+                label = { Text("Fav", fontSize = 11.sp) },
+                leadingIcon = { Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(14.dp)) }
             )
-
-            Box {
-                IconButton(onClick = { actionMenuExpanded = true }) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = "Manage Folders", tint = StudioColors.NeonPinkSoft)
-                }
-                DropdownMenu(
-                    expanded = actionMenuExpanded,
-                    onDismissRequest = { actionMenuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Add folder") },
-                        onClick = {
-                            categoryName = ""
-                            parentCategoryId = null
-                            dialogMode = "add"
-                            actionMenuExpanded = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Add subfolder") },
-                        enabled = selectedCategoryId != null,
-                        onClick = {
-                            categoryName = ""
-                            parentCategoryId = selectedCategoryId
-                            dialogMode = "add"
-                            actionMenuExpanded = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Rename folder") },
-                        enabled = selectedCategory != null,
-                        onClick = {
-                            categoryName = selectedCategory?.name.orEmpty()
-                            dialogMode = "rename"
-                            actionMenuExpanded = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Delete folder") },
-                        enabled = selectedCategory != null,
-                        onClick = {
-                            dialogMode = "delete"
-                            actionMenuExpanded = false
-                        }
-                    )
-                }
+            listOf("all" to "Any Len", "short" to "<1s", "medium" to "1-3s", "long" to ">3s").forEach { (key, lbl) ->
+                FilterChip(
+                    selected = durationFilter == key,
+                    onClick = { onDurationFilterChange(key) },
+                    label = { Text(lbl, fontSize = 11.sp) }
+                )
+            }
+            listOf("name" to "A-Z", "newest" to "Newest", "duration" to "Longest").forEach { (key, lbl) ->
+                FilterChip(
+                    selected = sortBy == key,
+                    onClick = { onSortByChange(key) },
+                    label = { Text(lbl, fontSize = 11.sp) }
+                )
             }
         }
 
-        // Asset List
-        if (filteredAssets.isEmpty()) {
+        // Paginated SQLite Asset List (10,000-file ready!)
+        if (assets.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    if (debouncedSearch.isNotBlank()) "No matching audio files"
-                    else if (selectedCategoryId != null) "This folder is empty"
-                    else "No audio files imported yet. Tap Import above.",
+                    if (search.isNotBlank()) "No matching audio files"
+                    else "No audio files yet. Tap Add or Menu → Import ZIP Pack.",
                     color = StudioColors.TextDim,
                     fontSize = 13.sp
                 )
@@ -399,45 +424,65 @@ fun AudioLibraryScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(filteredAssets, key = { it.id }) { asset ->
+                items(assets, key = { it.id }) { asset ->
                     val isThisPlaying = playingAssetId == asset.id && isPlaying
-                    val catName = asset.categoryId?.let(categoryById::get)?.name ?: "Uncategorized"
+                    val catName = asset.categoryId?.let(categoryById::get)?.name ?: "General"
+                    val isChecked = asset.id in selectedIds
 
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = multiSelectMode) {
+                                selectedIds = if (isChecked) selectedIds - asset.id else selectedIds + asset.id
+                            },
+                        shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isThisPlaying) StudioColors.CardHighlight else StudioColors.CardGlass
+                            containerColor = when {
+                                isChecked -> StudioColors.CardHighlight
+                                isThisPlaying -> StudioColors.CardHighlight
+                                else -> StudioColors.CardGlass
+                            }
                         ),
                         border = BorderStroke(
                             1.dp,
-                            if (isThisPlaying) StudioColors.NeonPink else StudioColors.BorderSubtle
+                            when {
+                                isChecked -> StudioColors.ElectricCyan
+                                isThisPlaying -> StudioColors.NeonPink
+                                else -> StudioColors.BorderSubtle
+                            }
                         )
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(
-                                onClick = {
-                                    if (isThisPlaying) onPause() else onPlay(asset)
-                                },
-                                enabled = !asset.missingOnDisk,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    if (isThisPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
-                                    contentDescription = "Play",
-                                    tint = if (isThisPlaying) StudioColors.NeonPink else StudioColors.ElectricCyan,
-                                    modifier = Modifier.size(28.dp)
+                            if (multiSelectMode) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = { checked ->
+                                        selectedIds = if (checked) selectedIds + asset.id else selectedIds - asset.id
+                                    }
                                 )
+                            } else {
+                                IconButton(
+                                    onClick = { if (isThisPlaying) onPause() else onPlay(asset) },
+                                    enabled = !asset.missingOnDisk,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        if (isThisPlaying) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
+                                        contentDescription = "Play",
+                                        tint = if (isThisPlaying) StudioColors.NeonPink else StudioColors.ElectricCyan,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
                             }
 
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(6.dp))
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -448,25 +493,13 @@ fun AudioLibraryScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "${formatDuration(asset.durationMs)} · ${formatSize(asset.sizeBytes)} · $catName",
-                                        color = StudioColors.TextSecondary,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (asset.missingOnDisk) {
-                                    Text(
-                                        "File missing on disk",
-                                        color = StudioColors.AmberWarn,
-                                        fontSize = 10.sp
-                                    )
-                                }
+                                Text(
+                                    "${formatDuration(asset.durationMs)} · ${formatSize(asset.sizeBytes)} · $catName",
+                                    color = StudioColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             if (selectionMode) {
@@ -475,68 +508,54 @@ fun AudioLibraryScreen(
                                     enabled = !asset.missingOnDisk,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text("Use", fontSize = 12.sp)
-                                }
-                            } else {
+                                ) { Text("Use", fontSize = 12.sp) }
+                            } else if (!multiSelectMode) {
                                 IconButton(
                                     onClick = { onFavorite(asset) },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
                                         if (asset.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                        contentDescription = "Favorite",
+                                        contentDescription = "Fav",
                                         tint = if (asset.isFavorite) StudioColors.NeonPink else StudioColors.TextDim,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-
                                 Box {
                                     IconButton(
-                                        onClick = {
-                                            activeAsset = asset
-                                            assetMenuExpanded = true
-                                        },
-                                        modifier = Modifier.size(34.dp)
+                                        onClick = { activeAsset = asset; assetMenuExpanded = true },
+                                        modifier = Modifier.size(32.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Default.MoreVert,
-                                            contentDescription = "Options",
-                                            tint = StudioColors.TextSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        Icon(Icons.Default.MoreVert, contentDescription = null, tint = StudioColors.TextSecondary, modifier = Modifier.size(18.dp))
                                     }
-
                                     DropdownMenu(
                                         expanded = assetMenuExpanded && activeAsset?.id == asset.id,
                                         onDismissRequest = { assetMenuExpanded = false }
                                     ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Rename") },
-                                            onClick = {
-                                                assetName = asset.fileName
-                                                assetMenuExpanded = false
-                                                dialogMode = "renameAsset"
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Move to folder") },
-                                            onClick = {
-                                                moveCategoryId = asset.categoryId
-                                                assetMenuExpanded = false
-                                                dialogMode = "moveAsset"
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Delete", color = StudioColors.DangerRed) },
-                                            onClick = {
-                                                assetMenuExpanded = false
-                                                dialogMode = "deleteAsset"
-                                            }
-                                        )
+                                        DropdownMenuItem(text = { Text("Rename") }, onClick = {
+                                            assetName = asset.fileName; assetMenuExpanded = false; dialogMode = "renameAsset"
+                                        })
+                                        DropdownMenuItem(text = { Text("Move to folder") }, onClick = {
+                                            moveCategoryId = asset.categoryId; assetMenuExpanded = false; dialogMode = "moveAsset"
+                                        })
+                                        DropdownMenuItem(text = { Text("Delete", color = StudioColors.DangerRed) }, onClick = {
+                                            assetMenuExpanded = false; dialogMode = "deleteAsset"
+                                        })
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (hasMorePages) {
+                    item {
+                        OutlinedButton(
+                            onClick = onLoadMore,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Load More (${assets.size} / $filteredTotalCount shown)")
                         }
                     }
                 }
@@ -545,30 +564,73 @@ fun AudioLibraryScreen(
     }
 
     // Dialogs
+    if (dialogMode == "storage") {
+        AlertDialog(
+            onDismissRequest = { dialogMode = null },
+            title = { Text("Storage & Cache") },
+            text = {
+                val st = storageStats
+                if (st == null) {
+                    Text("Calculating...")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Offline Library: ${formatSize(st.libraryBytes)} (${st.totalFiles} files)")
+                        Text("Render / Preview Cache: ${formatSize(st.cacheBytes)}")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onClearCache() }) { Text("Clear Cache") }
+            },
+            dismissButton = {
+                TextButton(onClick = { dialogMode = null }) { Text("Close") }
+            }
+        )
+    }
+
+    if (dialogMode == "batchMove") {
+        AlertDialog(
+            onDismissRequest = { dialogMode = null },
+            title = { Text("Move ${selectedIds.size} files to folder") },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                    item {
+                        TextButton(onClick = { moveCategoryId = null }) {
+                            Text(if (moveCategoryId == null) "✓ Uncategorized" else "Uncategorized")
+                        }
+                    }
+                    items(typeCategories, key = { it.id }) { cat ->
+                        TextButton(onClick = { moveCategoryId = cat.id }) {
+                            Text((if (moveCategoryId == cat.id) "✓ " else "") + categoryLabel(cat, categoryById))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onBatchMove(selectedIds.toList(), moveCategoryId)
+                    selectedIds = emptySet()
+                    multiSelectMode = false
+                    dialogMode = null
+                }) { Text("Move All") }
+            },
+            dismissButton = { TextButton(onClick = { dialogMode = null }) { Text("Cancel") } }
+        )
+    }
+
     if (dialogMode == "renameAsset" && activeAsset != null) {
         AlertDialog(
             onDismissRequest = { dialogMode = null },
             title = { Text("Rename audio") },
             text = {
-                OutlinedTextField(
-                    value = assetName,
-                    onValueChange = { assetName = it },
-                    singleLine = true,
-                    label = { Text("File name") }
-                )
+                OutlinedTextField(value = assetName, onValueChange = { assetName = it }, singleLine = true, label = { Text("File name") })
             },
             confirmButton = {
-                TextButton(
-                    enabled = assetName.isNotBlank(),
-                    onClick = {
-                        activeAsset?.let { onRenameAsset(it, assetName.trim()) }
-                        dialogMode = null
-                    }
-                ) { Text("Save") }
+                TextButton(enabled = assetName.isNotBlank(), onClick = {
+                    activeAsset?.let { onRenameAsset(it, assetName.trim()) }; dialogMode = null
+                }) { Text("Save") }
             },
-            dismissButton = {
-                TextButton(onClick = { dialogMode = null }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { dialogMode = null }) { Text("Cancel") } }
         )
     }
 
@@ -577,7 +639,7 @@ fun AudioLibraryScreen(
             onDismissRequest = { dialogMode = null },
             title = { Text("Move to folder") },
             text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
                     item {
                         TextButton(onClick = { moveCategoryId = null }) {
                             Text(if (moveCategoryId == null) "✓ Uncategorized" else "Uncategorized")
@@ -585,23 +647,17 @@ fun AudioLibraryScreen(
                     }
                     items(typeCategories, key = { it.id }) { cat ->
                         TextButton(onClick = { moveCategoryId = cat.id }) {
-                            Text(
-                                (if (moveCategoryId == cat.id) "✓ " else "") +
-                                    categoryLabel(cat, categoryById)
-                            )
+                            Text((if (moveCategoryId == cat.id) "✓ " else "") + categoryLabel(cat, categoryById))
                         }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    activeAsset?.let { onMoveAsset(it, moveCategoryId) }
-                    dialogMode = null
+                    activeAsset?.let { onMoveAsset(it, moveCategoryId) }; dialogMode = null
                 }) { Text("Move") }
             },
-            dismissButton = {
-                TextButton(onClick = { dialogMode = null }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { dialogMode = null }) { Text("Cancel") } }
         )
     }
 
@@ -612,14 +668,10 @@ fun AudioLibraryScreen(
             text = { Text("Remove ${activeAsset!!.fileName} from the offline library?") },
             confirmButton = {
                 TextButton(onClick = {
-                    activeAsset?.let { onDeleteAsset(it) }
-                    dialogMode = null
-                    activeAsset = null
+                    activeAsset?.let { onDeleteAsset(it) }; dialogMode = null; activeAsset = null
                 }) { Text("Delete", color = StudioColors.DangerRed) }
             },
-            dismissButton = {
-                TextButton(onClick = { dialogMode = null }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { dialogMode = null }) { Text("Cancel") } }
         )
     }
 
@@ -629,39 +681,16 @@ fun AudioLibraryScreen(
             title = { Text(if (dialogMode == "add") "Create folder" else "Rename folder") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = categoryName,
-                        onValueChange = { categoryName = it },
-                        singleLine = true,
-                        label = { Text("Folder name") }
-                    )
+                    OutlinedTextField(value = categoryName, onValueChange = { categoryName = it }, singleLine = true, label = { Text("Folder name") })
                     if (dialogMode == "add") {
                         Box {
                             OutlinedButton(onClick = { parentMenuExpanded = true }) {
-                                Text(
-                                    parentCategoryId?.let(categoryById::get)?.name
-                                        ?: "No parent (top-level)"
-                                )
+                                Text(parentCategoryId?.let(categoryById::get)?.name ?: "No parent (top-level)")
                             }
-                            DropdownMenu(
-                                expanded = parentMenuExpanded,
-                                onDismissRequest = { parentMenuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("No parent (top-level)") },
-                                    onClick = {
-                                        parentCategoryId = null
-                                        parentMenuExpanded = false
-                                    }
-                                )
+                            DropdownMenu(expanded = parentMenuExpanded, onDismissRequest = { parentMenuExpanded = false }) {
+                                DropdownMenuItem(text = { Text("No parent (top-level)") }, onClick = { parentCategoryId = null; parentMenuExpanded = false })
                                 typeCategories.forEach { cat ->
-                                    DropdownMenuItem(
-                                        text = { Text(categoryLabel(cat, categoryById)) },
-                                        onClick = {
-                                            parentCategoryId = cat.id
-                                            parentMenuExpanded = false
-                                        }
-                                    )
+                                    DropdownMenuItem(text = { Text(categoryLabel(cat, categoryById)) }, onClick = { parentCategoryId = cat.id; parentMenuExpanded = false })
                                 }
                             }
                         }
@@ -669,21 +698,13 @@ fun AudioLibraryScreen(
                 }
             },
             confirmButton = {
-                TextButton(
-                    enabled = categoryName.isNotBlank(),
-                    onClick = {
-                        if (dialogMode == "add") {
-                            onAddCategory(selectedType.name, categoryName.trim(), parentCategoryId)
-                        } else {
-                            selectedCategory?.let { onRenameCategory(it, categoryName.trim()) }
-                        }
-                        dialogMode = null
-                    }
-                ) { Text("Save") }
+                TextButton(enabled = categoryName.isNotBlank(), onClick = {
+                    if (dialogMode == "add") onAddCategory(selectedType.name, categoryName.trim(), parentCategoryId)
+                    else selectedCategory?.let { onRenameCategory(it, categoryName.trim()) }
+                    dialogMode = null
+                }) { Text("Save") }
             },
-            dismissButton = {
-                TextButton(onClick = { dialogMode = null }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { dialogMode = null }) { Text("Cancel") } }
         )
     }
 
@@ -695,21 +716,16 @@ fun AudioLibraryScreen(
             confirmButton = {
                 TextButton(onClick = {
                     selectedCategory?.let { onDeleteCategory(it) }
-                    selectedCategoryId = null
+                    onSelectCategory(null)
                     dialogMode = null
                 }) { Text("Delete", color = StudioColors.DangerRed) }
             },
-            dismissButton = {
-                TextButton(onClick = { dialogMode = null }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = { dialogMode = null }) { Text("Cancel") } }
         )
     }
 }
 
-private fun categoryLabel(
-    category: AudioCategoryEntity,
-    categoryById: Map<String, AudioCategoryEntity>
-): String {
+private fun categoryLabel(category: AudioCategoryEntity, categoryById: Map<String, AudioCategoryEntity>): String {
     val parent = category.parentId?.let(categoryById::get)
     return if (parent == null) category.name else "↳ ${category.name} (${parent.name})"
 }
