@@ -125,4 +125,10 @@ interface LibraryDao {
 
     @Query("SELECT * FROM audio_categories WHERE assetType = :type ORDER BY sortOrder ASC, name COLLATE NOCASE ASC")
     fun getCategoriesByType(type: String): Flow<List<AudioCategoryEntity>>
+
+    @Query("SELECT * FROM audio_categories WHERE parentId = :parentId ORDER BY sortOrder ASC, name COLLATE NOCASE ASC")
+    fun getChildCategories(parentId: String): Flow<List<AudioCategoryEntity>>
+
+    @Query("SELECT * FROM audio_categories WHERE id = :id LIMIT 1")
+    suspend fun getCategoryById(id: String): AudioCategoryEntity?
 }
